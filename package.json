@@ -1,6 +1,7 @@
 {
   "name": "@mikitasazan/config",
   "version": "1.3.1",
+  "packageManager": "pnpm@11.28.12",
   "description": "Shared Biome, ESLint, tsconfig presets and pre-commit hook for all projects",
   "type": "module",
   "license": "MIT",

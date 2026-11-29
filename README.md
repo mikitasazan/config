@@ -8,7 +8,21 @@ Use a common base and add the preset for your environment.
 ## Install
 
 ```bash
-npm install -D @mikitasazan/config
+pnpm add -D @mikitasazan/config
+```
+
+For npm consumers, use `npm install -D @mikitasazan/config`.
+
+## Develop
+
+Mise uses `.nvmrc` for Node.js and `packageManager` in `package.json` for pnpm.
+Review `mise.toml` before trusting it in a new checkout.
+
+```bash
+mise trust
+mise install
+mise exec -- pnpm install --frozen-lockfile --ignore-scripts
+mise exec -- pnpm test
 ```
 
 ## Usage
