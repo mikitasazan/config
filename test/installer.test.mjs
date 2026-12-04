@@ -30,15 +30,17 @@ test('the installer creates an executable regular hook', (t) => {
 
 test('a second install preserves the project hook and formatter config', (t) => {
   const { project, install } = fixture(t);
-  install();
-  const hook = join(project, '.husky', 'pre-commit');
+  const hooks = join(project, '.husky');
+  mkdirSync(hooks);
+  const hook = join(hooks, 'pre-commit');
   const config = join(project, 'lint-staged.config.mjs');
-  writeFileSync(hook, '# project hook\n', { mode: 0o700 });
-  const originalMode = lstatSync(hook).mode;
+  const mode = 0o700 & ~process.umask();
+  writeFileSync(hook, '# project hook\n', { flag: 'wx', mode });
   writeFileSync(config, 'export default {};\n');
   install();
+  install();
   assert.equal(readFileSync(hook, 'utf8'), '# project hook\n');
-  assert.equal(lstatSync(hook).mode, originalMode);
+  assert.equal(lstatSync(hook).mode & 0o777, mode);
   assert.equal(readFileSync(config, 'utf8'), 'export default {};\n');
 });
 
