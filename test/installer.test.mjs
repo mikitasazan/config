@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -33,8 +33,7 @@ test('a second install preserves the project hook and formatter config', (t) => 
   install();
   const hook = join(project, '.husky', 'pre-commit');
   const config = join(project, 'lint-staged.config.mjs');
-  writeFileSync(hook, '# project hook\n');
-  chmodSync(hook, 0o700);
+  writeFileSync(hook, '# project hook\n', { mode: 0o700 });
   const originalMode = lstatSync(hook).mode;
   writeFileSync(config, 'export default {};\n');
   install();
