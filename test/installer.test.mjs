@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -18,18 +18,20 @@ function fixture(t) {
   return { top, project, install };
 }
 
+test('the installer creates an executable regular hook', (t) => {
+  const { project, install } = fixture(t);
+  install();
+  const hook = lstatSync(join(project, '.husky', 'pre-commit'));
+  assert.ok(hook.isFile());
+  assert.ok(hook.mode & 0o100);
+});
+
 test('a second install preserves the project hook and formatter config', (t) => {
   const { project, install } = fixture(t);
   install();
   const hook = join(project, '.husky', 'pre-commit');
   const config = join(project, 'lint-staged.config.mjs');
-  const hookFd = openSync(hook, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_TRUNC);
-  try {
-    assert.ok(fstatSync(hookFd).mode & 0o100);
-    writeFileSync(hookFd, '# project hook\n');
-  } finally {
-    closeSync(hookFd);
-  }
+  writeFileSync(hook, '# project hook\n');
   writeFileSync(config, 'export default {};\n');
   install();
   assert.equal(readFileSync(hook, 'utf8'), '# project hook\n');
