@@ -42,7 +42,7 @@
     "mikitasazan-config-init": "bin/init-hooks.mjs"
   },
   "scripts": {
-    "test": "bash test/smoke.sh && bash test/integration.sh"
+    "test": "node --test test/installer.test.mjs && bash test/smoke.sh && bash test/integration.sh"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.15",
