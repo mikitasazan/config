@@ -11,20 +11,24 @@
 //   project has no lint-staged config at all.
 
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   constants,
+  copyFileSync,
   existsSync,
   fchmodSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   realpathSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { projectDirectory } from './project-directory.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +44,7 @@ const git = (...args) => {
 };
 
 const root = realpathSync(git('rev-parse', '--show-toplevel') || process.cwd());
+const rootStat = lstatSync(root);
 
 const log = (m) => console.log(`[mikitasazan-config] ${m}`);
 const warn = (m) => console.warn(`[mikitasazan-config] ⚠ ${m}`);
@@ -53,43 +58,70 @@ const lstatIfPresent = (path) => {
   }
 };
 
-// Repository paths are contributor-controlled. Create each missing directory
-// one component at a time and reject links instead of traversing them.
-const ensureHookDirectory = (path) => {
-  const rel = relative(root, path);
-  let current = root;
-  for (const component of rel.split(sep).filter(Boolean)) {
-    current = join(current, component);
-    let stat = lstatIfPresent(current);
+const sameDirectory = (expected, actual) => (
+  actual.isDirectory() && expected.dev === actual.dev && expected.ino === actual.ino
+);
+
+const enterProject = () => {
+  process.chdir(root);
+  if (!sameDirectory(rootStat, lstatSync('.'))) {
+    throw new Error('Project directory changed during initialization');
+  }
+};
+
+// Keep each operation relative to its checked directory. The working directory
+// stays attached to that directory if another process replaces its pathname.
+const enterHookDirectory = (path) => {
+  for (const component of relative(root, path).split(sep).filter(Boolean)) {
+    let stat = lstatIfPresent(component);
     if (!stat) {
       try {
-        mkdirSync(current);
+        mkdirSync(component);
       } catch (error) {
         if (error?.code !== 'EEXIST') throw error;
       }
-      stat = lstatSync(current);
+      stat = lstatIfPresent(component);
     }
-    if (!stat.isDirectory()) return false;
+    if (!stat?.isDirectory()) return false;
+    try {
+      process.chdir(component);
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false;
+      throw error;
+    }
+    if (!sameDirectory(stat, lstatSync('.'))) return false;
   }
   return true;
 };
 
-// O_EXCL makes absence and creation one operation. O_NOFOLLOW additionally
-// rejects a final link where the platform supports it; all writes and mode
-// changes use the descriptor returned by that operation.
+// Publish only after the content and mode are ready. A hard link adds a name
+// in one operation and leaves an existing destination intact.
+const noHardLinks = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV']);
 const createFileExclusive = (path, content, finalMode) => {
-  let fd;
+  const file = `.config-init-${randomUUID()}`;
+  const fd = openSync(file, 'wx', finalMode ?? 0o666);
   try {
-    const noFollow = constants.O_NOFOLLOW ?? 0;
-    fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, finalMode ?? 0o666);
-    writeFileSync(fd, content);
-    if (finalMode !== undefined) fchmodSync(fd, finalMode);
+    try {
+      writeFileSync(fd, content);
+      if (finalMode !== undefined) fchmodSync(fd, finalMode);
+    } finally {
+      closeSync(fd);
+    }
+    try {
+      try {
+        linkSync(file, path);
+      } catch (error) {
+        if (!noHardLinks.has(error?.code)) throw error;
+        // Some filesystems reject hard links. Copy exclusively from the prepared file.
+        copyFileSync(file, path, constants.COPYFILE_EXCL);
+      }
+    } catch (error) {
+      if (error?.code === 'EEXIST') return false;
+      throw error;
+    }
     return true;
-  } catch (error) {
-    if (fd === undefined && error?.code === 'EEXIST') return false;
-    throw error;
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    rmSync(file, { force: true });
   }
 };
 
@@ -98,33 +130,45 @@ const createFileExclusive = (path, content, finalMode) => {
 // sets it to .githooks. Writing to .husky when git reads .githooks (or the other
 // way round) installs a hook that never runs — a silent no-op.
 const hooksPath = git('config', 'core.hooksPath');
-const localHooks = hooksPath ? projectDirectory(root, hooksPath) : null;
-const usesHusky = localHooks === join(root, '.husky', '_');
-const hookDir = !hooksPath || usesHusky ? join(root, '.husky') : localHooks;
+const expandedHooksPath = hooksPath && git('config', '--path', 'core.hooksPath');
+const localHooks = expandedHooksPath ? projectDirectory(root, expandedHooksPath) : null;
+const defaultHooks = join(root, '.husky');
+let configuredDir = expandedHooksPath;
+while (basename(configuredDir) === '.' && dirname(configuredDir) !== configuredDir) {
+  configuredDir = dirname(configuredDir);
+}
+// Compare the real directories so equivalent Git paths and the project's own
+// aliases select the same hook location. Husky loads its script from the parent.
+const configuredParent = localHooks && projectDirectory(root, dirname(configuredDir));
+const usesHusky = localHooks !== null && localHooks === projectDirectory(root, join(defaultHooks, '_')) &&
+  configuredParent === projectDirectory(root, defaultHooks);
+const hookDir = hooksPath ? (usesHusky ? configuredParent : localHooks) : defaultHooks;
 
 // A repo can end up with hooks in a dir git no longer reads: husky rewrites
 // core.hooksPath on every `npm install`, so an earlier .githooks setup (branch
 // protection, commit-msg convention) goes quiet without any error. Say so.
-const strandedDir = join(root, '.githooks');
-if (usesHusky && lstatIfPresent(strandedDir)?.isDirectory() && readdirSync(strandedDir).length > 0) {
+const strandedDir = usesHusky && projectDirectory(root, '.githooks');
+if (strandedDir && strandedDir !== localHooks && strandedDir !== hookDir &&
+    lstatIfPresent(strandedDir)?.isDirectory() && readdirSync(strandedDir).length > 0) {
   warn(`core.hooksPath points at husky (${hooksPath}), but .githooks/ still holds hooks — those are NOT running.`);
   warn('Husky hijacks core.hooksPath. Drop `husky` from the `prepare` script and run: git config core.hooksPath .githooks');
 }
 
 // --- pre-commit hook (no-clobber) ---
 function installHook() {
-  if (!hookDir || !ensureHookDirectory(hookDir)) {
-    warn('shared hook directory is managed outside this project — left as is');
+  enterProject();
+  if (!hookDir || !enterHookDirectory(hookDir)) {
+    warn('skipped hook installation: check the project hook path');
     return;
   }
-  const preCommit = join(hookDir, 'pre-commit');
+  const preCommit = 'pre-commit';
   const preCommitStat = lstatIfPresent(preCommit);
   if (preCommitStat) {
     log('existing pre-commit left as is');
   } else {
     const hook = readFileSync(join(pkgDir, 'husky', 'pre-commit'));
     if (createFileExclusive(preCommit, hook, 0o755)) {
-      log(`installed ${preCommit.replace(`${root}/`, '')} (npx lint-staged)`);
+      log(`installed ${join(relative(root, hookDir), preCommit)} (npx lint-staged)`);
     } else {
       log('pre-commit appeared during initialization — left as is');
     }
@@ -133,15 +177,16 @@ function installHook() {
 installHook();
 
 // --- lint-staged config (only if the project has none) ---
-const pkgJsonPath = join(root, 'package.json');
+enterProject();
+const pkgJsonPath = 'package.json';
 let hasLsInPkg = false;
 if (existsSync(pkgJsonPath)) {
   try { hasLsInPkg = !!JSON.parse(readFileSync(pkgJsonPath, 'utf8'))['lint-staged']; } catch { /* ignore */ }
 }
-const generatedConfig = join(root, 'lint-staged.config.mjs');
+const generatedConfig = 'lint-staged.config.mjs';
 const generatedConfigStat = lstatIfPresent(generatedConfig);
 const lsConfigExists = generatedConfigStat || ['lint-staged.config.js', 'lint-staged.config.cjs', '.lintstagedrc.json', '.lintstagedrc.mjs']
-  .some((f) => existsSync(join(root, f)));
+  .some((f) => existsSync(f));
 
 if (!hasLsInPkg && !lsConfigExists) {
   const config = "export { default } from '@mikitasazan/config/lint-staged';\n";

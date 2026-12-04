@@ -1,24 +1,25 @@
-import { statSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
-// Accept aliases for the root and preserve the components below it for inspection.
+// Resolve existing parent directories before adding the missing suffix.
+// Keep Git's path semantics when a parent step follows a symbolic link.
 export function projectDirectory(root, path) {
-  const candidate = resolve(root, path);
-  const rel = relative(root, candidate);
-  if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)) return candidate;
-  const project = statSync(root);
-  let parent = candidate;
-  while (parent !== dirname(parent)) {
-    let entry;
+  let parent = isAbsolute(path) ? path : `${root}${sep}${path}`;
+  const missing = [];
+  for (;;) {
     try {
-      entry = statSync(parent, { throwIfNoEntry: false });
-    } catch {
-      return null;
+      const actual = realpathSync.native(parent);
+      const rel = relative(root, actual);
+      if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) return null;
+      return join(actual, ...missing);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return null;
     }
-    if (entry && entry.dev === project.dev && entry.ino === project.ino) {
-      return resolve(root, relative(parent, candidate));
-    }
-    parent = dirname(parent);
+
+    const component = basename(parent);
+    const previous = dirname(parent);
+    if (component === '..' || previous === parent) return null;
+    missing.unshift(component);
+    parent = previous;
   }
-  return null;
 }
