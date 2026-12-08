@@ -2,7 +2,7 @@ node_modules/
 *.log
 test/.tmp/
 
-# Артефакты, специфичные пакету
+# Package-specific artifacts
 *.tgz
 .eslintcache
 
