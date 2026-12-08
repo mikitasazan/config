@@ -56,13 +56,18 @@ if ! init_err=$(node "$ROOT/bin/init-hooks.mjs" 2>&1 >/dev/null); then
   fail=1
 fi
 # The guard that was here before the installation must survive it intact: same
-# content, still executable — present is not the same as undamaged.
+# content, still executable — present is not the same as undamaged. And the
+# files being right is not enough: git must still READ .githooks. An installer
+# that moves core.hooksPath elsewhere (husky does) leaves every file intact and
+# the hooks dead, so resolve the path git actually uses, not only the config.
+hooks_dir=$(git rev-parse --git-path hooks)
 if [ -f .githooks/pre-commit ] && [ ! -d .husky ] \
    && [ "$(cat .githooks/pre-push 2>/dev/null)" = "$(printf '#!/bin/sh\nexit 0')" ] \
-   && [ -x .githooks/pre-push ]; then
+   && [ -x .githooks/pre-push ] \
+   && [ "$hooks_dir" = ".githooks" ]; then
   echo "  OK: the hook landed in .githooks, .husky was not created, the pre-push guard is intact"
 else
-  echo "  FAIL: the bin does not respect core.hooksPath, or it damaged the pre-push guard"; fail=1
+  echo "  FAIL: the bin does not respect core.hooksPath, damaged the pre-push guard, or moved the hook path git reads (got: $hooks_dir)"; fail=1
 fi
 
 echo "[integration] the bin without core.hooksPath behaves as before (.husky)"
