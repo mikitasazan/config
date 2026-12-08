@@ -13,7 +13,9 @@ The public Biome exports are `biome`, `biome-react`, and `biome-astro`. Leave ou
 the `.json` suffix. Biome can treat a specifier ending in `.json` as a relative
 file and fail to resolve it through `node_modules`.
 
-### «jsx-задаёт-потребитель»
+<a id="jsx-задаёт-потребитель"></a> <!-- verbatim -->
+
+### Consumers choose JSX
 
 React Native, Next.js, and plain React use different JSX modes. TypeScript
 presets deliberately leave `jsx` for each consumer to set in its own `tsconfig`.
