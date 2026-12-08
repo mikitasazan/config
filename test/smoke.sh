@@ -12,7 +12,10 @@ fail=0
 contains() { # desc, substr, output
   if echo "$3" | grep -q "$2"; then echo "  OK: $1"; else echo "  FAIL: $1 (expected '$2')"; fail=1; fi
 }
-absent() { # desc, substr, output
+absent() { # desc, substr, output, exit_code
+  # The command must have actually run: a crashed run (non-zero exit) whose
+  # error text merely lacks the substring is not "absent" — it is unverified.
+  if [ "$4" -ne 0 ]; then echo "  FAIL: $1 (the check command exited $4)"; fail=1; return; fi
   if echo "$3" | grep -q "$2"; then echo "  FAIL: $1 ('$2' must be absent)"; fail=1; else echo "  OK: $1"; fi
 }
 clean() { # desc, exit
@@ -26,7 +29,7 @@ echo "[biome base] good.ts is clean"
 $BIOME check test/fixtures/biome-base/good.ts >/dev/null 2>&1; clean "good.ts clean" $?
 
 echo "[split guard] the base ALONE includes no React rules"
-out=$($BIOME check test/fixtures/biome-base-only/frag.tsx 2>&1); absent "base lacks useFragmentSyntax" "useFragmentSyntax" "$out"
+out=$($BIOME check test/fixtures/biome-base-only/frag.tsx 2>&1); absent "base lacks useFragmentSyntax" "useFragmentSyntax" "$out" $?
 
 echo "[biome react] base+react catches useFragmentSyntax"
 out=$($BIOME check test/fixtures/biome-react/Comp.tsx 2>&1); contains "react preset adds rule" "useFragmentSyntax" "$out"
