@@ -12,9 +12,12 @@ fail=0
 
 echo "[integration] packing the tarball and installing it into a training consumer..."
 TGZ=$(npm pack --silent | tail -1)
-CONS=$(mktemp -d)
+# Every temporary directory and every cd into it is fatal BEFORE anything is
+# written: a failed mktemp with the cd ignored made this script continue in
+# the repo root and overwrite its .gitignore and package.json.
+CONS=$(mktemp -d) || { echo "  FAIL: mktemp for the consumer dir failed"; exit 1; }
 mv "$TGZ" "$CONS/pkg.tgz"
-cd "$CONS"
+cd "$CONS" || { echo "  FAIL: cd into the consumer dir failed"; cd "$ROOT"; exit 1; }
 git init -q; printf 'node_modules/\n' > .gitignore
 echo '{"name":"consumer","version":"1.0.0","private":true}' > package.json
 echo '{ "extends": ["@mikitasazan/config/biome"] }' > biome.json
@@ -40,21 +43,37 @@ cd "$ROOT"; rm -rf "$CONS"
 # hooksPath, and those hooks silently stopped working — the linter kept running, so the
 # breakage stayed invisible.
 echo "[integration] the bin respects core.hooksPath (does not impose husky)"
-H=$(mktemp -d); cd "$H"
+H=$(mktemp -d) || { echo "  FAIL: mktemp for the hooksPath consumer failed"; exit 1; }
+cd "$H" || { echo "  FAIL: cd into the hooksPath consumer failed"; cd "$ROOT"; exit 1; }
 git init -q; git config core.hooksPath .githooks; mkdir -p .githooks
 printf '#!/bin/sh\nexit 0\n' > .githooks/pre-push; chmod +x .githooks/pre-push
 echo '{"name":"h","private":true}' > package.json
-node "$ROOT/bin/init-hooks.mjs" >/dev/null 2>&1
-if [ -f .githooks/pre-commit ] && [ ! -d .husky ] && [ -f .githooks/pre-push ]; then
+# The installer's own exit code is a verdict: a failed run can still leave the
+# checked-for file behind, so a mere file check would bless a partial install.
+if ! init_err=$(node "$ROOT/bin/init-hooks.mjs" 2>&1 >/dev/null); then
+  echo "  FAIL: init-hooks exited non-zero"
+  [ -n "$init_err" ] && printf '%s\n' "$init_err" | sed 's/^/    /'
+  fail=1
+fi
+# The guard that was here before the installation must survive it intact: same
+# content, still executable — present is not the same as undamaged.
+if [ -f .githooks/pre-commit ] && [ ! -d .husky ] \
+   && [ "$(cat .githooks/pre-push 2>/dev/null)" = "$(printf '#!/bin/sh\nexit 0')" ] \
+   && [ -x .githooks/pre-push ]; then
   echo "  OK: the hook landed in .githooks, .husky was not created, the pre-push guard is intact"
 else
-  echo "  FAIL: the bin does not respect core.hooksPath"; fail=1
+  echo "  FAIL: the bin does not respect core.hooksPath, or it damaged the pre-push guard"; fail=1
 fi
 
 echo "[integration] the bin without core.hooksPath behaves as before (.husky)"
-H2=$(mktemp -d); cd "$H2"
+H2=$(mktemp -d) || { echo "  FAIL: mktemp for the default consumer failed"; exit 1; }
+cd "$H2" || { echo "  FAIL: cd into the default consumer failed"; cd "$ROOT"; exit 1; }
 git init -q; echo '{"name":"h2","private":true}' > package.json
-node "$ROOT/bin/init-hooks.mjs" >/dev/null 2>&1
+if ! init_err=$(node "$ROOT/bin/init-hooks.mjs" 2>&1 >/dev/null); then
+  echo "  FAIL: init-hooks exited non-zero"
+  [ -n "$init_err" ] && printf '%s\n' "$init_err" | sed 's/^/    /'
+  fail=1
+fi
 if [ -f .husky/pre-commit ]; then
   echo "  OK: the default behavior is unchanged"
 else
